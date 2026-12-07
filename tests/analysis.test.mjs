@@ -160,3 +160,15 @@ test('食事JSONの往復と明細・集計CSVの列', () => {
     assert.ok(sum.includes('"partial"'));
     assert.ok(!exportCsv(o, 'sets').includes('PRIVATE_NOTE'));
 });
+
+test('体組成は選択時だけCSV・日別JSONに含め、Museの起床日IDはdotと区別する', () => {
+    const row = {id:'m1',recordedAt:'2026-01-01T15:05:00Z',weight:70,bodyFatPct:null,note:'private'};
+    const store = {sleep:[],meals:[],bodyMetrics:[row]};
+    assert.ok(!('bodyMetrics' in analysis(store,[],['sleep'])));
+    const result = analysis(store,[],['bodyMetrics']);
+    assert.deepEqual(result.days[0].bodyMetrics.ids,['m1']);
+    assert.equal(result.days[0].dateJst,dateJst);
+    assert.equal(result.bodyMetrics[0].bodyFatPct,null);
+    assert.ok(!exportCsv(result,'bodyMetrics').includes('private'));
+    assert.equal(sleep({...sleepInput,id:null,source:'Muse'}).id,'muse-sleep-'+dateJst);
+});

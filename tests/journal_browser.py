@@ -63,12 +63,17 @@ def restore(page, data):
     page.locator('input[type=file]').set_input_files(attachment('dummy-backup.json',data))
     expect(page.get_by_role('heading',name='筋トレを記録')).to_be_visible()
 
-def open_journal(page):
-    page.get_by_role('button',name='生活ログ',exact=True).click()
-    expect(page.get_by_role('heading',name='日別の記録')).to_be_visible()
+def tab(page, name):
+    page.locator('.tab-bar').get_by_role('button',name=name,exact=True).click()
+
+def meals(page):
+    tab(page,'食事')
+    page.get_by_label('食べた日（JST）',exact=True).fill(day)
 
 def import_file(page, name, data):
-    page.get_by_label('睡眠のJSON・CSV ／ 食事のJSON').set_input_files(attachment(name,data))
+    is_sleep = name.endswith('.csv')
+    tab(page,'睡眠' if is_sleep else '食事')
+    page.get_by_label('睡眠のJSON・CSV' if is_sleep else '食事のJSON').set_input_files(attachment(name,data))
     confirm = page.get_by_role('button',name='取り込みを確定')
     confirm.click()
     expect(confirm).to_have_count(0)
@@ -113,21 +118,29 @@ def run():
             page.goto(origin+'/iron-log/')
             post = backup(page)
             assert all(post[k] == v for k,v in legacy.items())
-            open_journal(page)
+            assert page.locator('.tab-bar button').all_inner_texts() == ['体組成','筋トレ','食事','睡眠','設定・同期']
+            tab(page,'設定・同期')
             assert page.get_by_role('button',name='選択項目をJSONで保存').is_disabled()
             # No request may carry journal data or the chosen photo.
             requests = []
             page.on('request',lambda r: requests.append((r.method,r.url)))
+            tab(page,'睡眠')
+            assert page.get_by_role('button',name='＋ 食事を記録').count()==0
             samples = page.get_by_text('入力形式・ダミー例',exact=True)
             samples.click()
             sleep_csv = downloaded(page,'睡眠CSV例を保存')
+            tab(page,'食事')
+            assert page.get_by_label('睡眠のJSON・CSV').count()==0
+            page.get_by_text('入力形式・ダミー例',exact=True).click()
             estimate = json.loads(downloaded(page,'食事JSON例を保存'))
             for _ in range(2):
                 import_file(page,'sleep.csv',sleep_csv)
                 import_file(page,'meal.json',estimate)
-            page.get_by_role('checkbox',name='食事').check()
+            tab(page,'設定・同期')
+            page.get_by_role('checkbox',name='食事',exact=True).check()
             pending = json.loads(downloaded(page,'選択項目をJSONで保存'))
             assert pending['meals'] == [] and 'sleep' not in pending and 'sets' not in pending
+            meals(page)
             page.get_by_role('button',name='編集・確認').click()
             page.get_by_label('料理／食材名').fill('訂正したダミー料理')
             page.get_by_label('食べた量',exact=True).fill('90')
@@ -135,7 +148,8 @@ def run():
             page.get_by_role('button',name='内容を確認して保存').click()
             import_file(page,'meal.json',estimate)
             expect(page.get_by_text('訂正したダミー料理 90g')).to_be_visible()
-            for label in ['睡眠','筋トレ']:
+            tab(page,'設定・同期')
+            for label in ['睡眠','筋トレ','食事']:
                 page.get_by_role('checkbox',name=label).check()
             payload = json.loads(downloaded(page,'選択項目をJSONで保存'))
             assert len(payload['days']) == 1
@@ -147,6 +161,7 @@ def run():
             assert 'importHash' not in json.dumps(payload) and 'foods' not in payload
             assert 'minutes' in downloaded(page,'睡眠CSV') and 'setOrder' in downloaded(page,'筋トレCSV')
             assert 'nutrientSource' in downloaded(page,'食事CSV') and 'knownItems' in downloaded(page,'栄養合計CSV')
+            meals(page)
             page.get_by_role('button',name='＋ 食事を記録').click()
             page.get_by_label('食事名',exact=True).fill('夕食デモ')
             page.get_by_label('デフォルト食品から追加').select_option(index=1)
@@ -205,7 +220,7 @@ def run():
             p2.get_by_role('button',name='n',exact=True).click()
             p2.get_by_role('button',name='記録する（2セット）').click()
             expect(p2.get_by_role('button',name='記録する（0セット）')).to_be_visible()
-            open_journal(p2)
+            tab(p2,'設定・同期')
             p2.get_by_role('checkbox',name='筋トレ').check()
             sets = json.loads(downloaded(p2,'選択項目をJSONで保存'))['sets'][-2:]
             assert [(v['setOrder'],v['reps']) for v in sets] == [(0,10),(1,None)]

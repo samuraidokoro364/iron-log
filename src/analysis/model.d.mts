@@ -1,6 +1,6 @@
-import type { WorkoutEntry } from '../types';
+import type { WorkoutEntry, BodyMetric } from '../types';
 
-export type Kind = 'sleep' | 'meals' | 'sets';
+export type Kind = 'sleep' | 'meals' | 'sets' | 'bodyMetrics';
 export type CsvKind = Kind | 'totals';
 export type Status = 'reported' | 'estimated' | 'unknown';
 export interface Nutrient {
@@ -80,7 +80,8 @@ interface Export {
     sleep?: Sleep[];
     meals?: (Meal & { nutrients: Total[] })[];
     sets?: TrainingSet[];
-    days: { dateJst: string; sleep?: Summary; meals?: Summary & { nutrients: Total[] }; sets?: Summary }[];
+    bodyMetrics?: (SetTime & {id:string; source:string; weightKg:number|null; bodyFatPct:number|null})[];
+    days: { dateJst: string; sleep?: Summary; meals?: Summary & { nutrients: Total[] }; sets?: Summary; bodyMetrics?: Summary }[];
 }
 export const schema: 'iron-log.analysis', timeZone: 'Asia/Tokyo', macros: Record<string, string>;
 export function sleep(raw: unknown): Sleep;
@@ -91,7 +92,7 @@ export function totals(items: Food[]): Total[];
 export function workoutTime(value: string, hint?: string): SetTime;
 export function training(records: WorkoutEntry[]): TrainingSet[];
 export function analysis(
-    store: { sleep: Sleep[]; meals: Meal[] },
+    store: { sleep: Sleep[]; meals: Meal[]; bodyMetrics?: BodyMetric[] },
     workouts: WorkoutEntry[],
     selected: Kind[],
 ): Export;
@@ -100,5 +101,5 @@ export interface Input {
     sleep?: Sleep[];
     meals?: Meal[];
 }
-export function inputs(text: string, format: 'json' | 'csv'): Input;
+export function inputs(text: string, format: 'json' | 'csv', allowEmptySleepCsv?:boolean): Input;
 export function reviewImport(incoming: Meal, previous?: Meal): Meal;

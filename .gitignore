@@ -9,3 +9,5 @@ iron-log-analysis-*.csv
 .env
 .env.*
 private-data/
+
+__pycache__/

@@ -1,5 +1,6 @@
 // 体組成記録
 export interface BodyMetric {
+    timeZone?: 'Asia/Tokyo';
     id: string;
     weight: number;
     bodyFatPct: number;

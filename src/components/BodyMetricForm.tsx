@@ -22,6 +22,7 @@ export default function BodyMetricForm({ onSaved }: Props) {
                 id: crypto.randomUUID(),
                 weight: parseFloat(parseFloat(weight).toFixed(1)),
                 bodyFatPct: parseFloat(parseFloat(bodyFat).toFixed(1)),
+                timeZone: 'Asia/Tokyo',
                 recordedAt: recordedAt.replace('T', ' '),
             });
             setWeight('');

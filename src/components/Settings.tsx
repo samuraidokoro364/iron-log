@@ -1,3 +1,5 @@
+import DriveSettings from './DriveSettings';
+import ExportPanel from './Export';
 import { useRef } from 'react';
 import { exportDataAsJSON, importDataFromJSON } from '../db';
 
@@ -45,27 +47,38 @@ export default function Settings({ onImported }: Props) {
     };
 
     return (
-        <div className="form-card">
-            <h2>端末のバックアップ</h2>
-            <p className="hint-text" style={{ fontSize: '0.9rem', marginBottom: '1rem', color: '#888' }}>
-                体組成と備考を含む全記録を保存・復元します。分析用の項目は「生活ログ」で選べます。
-            </p>
+        <>
+            <DriveSettings />
+            <ExportPanel />
+            <div className="form-card">
+                <h2>端末のバックアップ</h2>
+                <p
+                    className="hint-text"
+                    style={{ fontSize: '0.9rem', marginBottom: '1rem', color: '#888' }}
+                >
+                    体組成と備考を含む全記録を保存・復元します。
+                </p>
 
-            <div style={{ display: 'flex', gap: '10px', flexDirection: 'column' }}>
-                <button type="button" className="btn" onClick={handleExport}>
-                    バックアップ(エクスポート)を保存する
-                </button>
-                <button type="button" className="btn btn-outline" onClick={() => fileInputRef.current?.click()}>
-                    データをインポートする
-                </button>
-                <input
-                    type="file"
-                    accept=".json"
-                    ref={fileInputRef}
-                    style={{ display: 'none' }}
-                    onChange={handleImport}
-                />
+                <div style={{ display: 'flex', gap: '10px', flexDirection: 'column' }}>
+                    <button type="button" className="btn" onClick={handleExport}>
+                        バックアップ(エクスポート)を保存する
+                    </button>
+                    <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={() => fileInputRef.current?.click()}
+                    >
+                        データをインポートする
+                    </button>
+                    <input
+                        type="file"
+                        accept=".json"
+                        ref={fileInputRef}
+                        style={{ display: 'none' }}
+                        onChange={handleImport}
+                    />
+                </div>
             </div>
-        </div>
+        </>
     );
 }

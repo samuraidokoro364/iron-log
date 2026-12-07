@@ -1,7 +1,7 @@
 const schema = 'iron-log.analysis';
 const timeZone = 'Asia/Tokyo';
 const macros = { energy: 'kcal', protein: 'g', fat: 'g', carbohydrate: 'g' };
-const kinds = ['sleep', 'meals', 'sets'];
+const kinds = ['sleep', 'meals', 'sets','bodyMetrics'];
 const sleepColumns = [
     'id',
     'dateJst',
@@ -94,9 +94,10 @@ function sleep(raw) {
     const source = label(raw.source, '睡眠の出典');
     const method = raw.method;
     check(typeof method === 'string' && Object.hasOwn(methods, method), '睡眠の判定方法を指定してください。');
-    check(raw.id || source === 'dot', 'dot以外の睡眠結果には安定したIDを指定してください。');
+    const isMuse = source.toLowerCase() === 'muse';
+    check(raw.id || source === 'dot' || isMuse, '睡眠結果には安定したIDを指定してください。');
     const result = {
-        id: id(raw.id || 'sleep-' + dateJst),
+        id: id(raw.id || (isMuse ? 'muse-sleep-' : 'sleep-') + dateJst),
         dateJst,
         source,
         method,
@@ -268,7 +269,10 @@ function analysis(store, workouts, selected) {
     const out = { schema, version: 1, timeZone };
     const days = new Map();
     for (const kind of kinds.filter((k) => selected.includes(k))) {
-        const rows =
+        const rows = kind === 'bodyMetrics' ? (store.bodyMetrics ?? []).map(m => ({
+            id:m.id, ...workoutTime(m.recordedAt,m.timeZone), weightKg:m.weight ?? null,
+            bodyFatPct:m.bodyFatPct ?? null, source:'iron-log'
+        })) :
             kind === 'sets'
                 ? training(workouts)
                 : kind === 'sleep'
@@ -318,6 +322,10 @@ function exportCsv(out, kind) {
     if (kind === 'sleep') {
         columns = sleepColumns;
         rows = out.sleep;
+    }
+    if (kind === 'bodyMetrics') {
+        columns = ['id','dateJst','performedAt','timeStatus','weightKg','bodyFatPct','source'];
+        rows = out.bodyMetrics;
     }
     if (kind === 'sets') {
         columns = [
@@ -451,7 +459,7 @@ function csvRows(text) {
     }
     return rows;
 }
-function inputs(text, format) {
+function inputs(text, format, allowEmptySleepCsv = false) {
     let data;
     if (format === 'csv') {
         const [header, ...lines] = csvRows(text);
@@ -489,7 +497,7 @@ function inputs(text, format) {
         check(Array.isArray(data[k]), k + 'は配列で指定してください。');
         result[k] = unique(data[k].map(parse), (r) => r.id, '取り込みID');
     }
-    check(result.sleep?.length || result.meals?.length, '取り込める睡眠・食事がありません。');
+    check((allowEmptySleepCsv && format === 'csv' && result.sleep) || result.sleep?.length || result.meals?.length, '取り込める睡眠・食事がありません。');
     return result;
 }
 // Approval only survives a re-import if the nutritional record is identical.

@@ -53,11 +53,16 @@ function getDB() {
     return dbPromise;
 }
 
+function recordsChanged() {
+    window.dispatchEvent(new Event('iron-record-saved'));
+}
+
 // === 体組成 ===
 
 export async function addBodyMetric(metric: BodyMetric): Promise<void> {
     const db = await getDB();
     await db.put('bodyMetrics', metric);
+    recordsChanged();
 }
 
 export async function getBodyMetrics(): Promise<BodyMetric[]> {
@@ -69,6 +74,7 @@ export async function getBodyMetrics(): Promise<BodyMetric[]> {
 export async function deleteBodyMetric(id: string): Promise<void> {
     const db = await getDB();
     await db.delete('bodyMetrics', id);
+    recordsChanged();
 }
 
 // === 筋トレ ===
@@ -76,6 +82,7 @@ export async function deleteBodyMetric(id: string): Promise<void> {
 export async function addWorkout(entry: WorkoutEntry): Promise<void> {
     const db = await getDB();
     await db.put('workouts', entry);
+    recordsChanged();
 }
 
 export async function getWorkouts(): Promise<WorkoutEntry[]> {
@@ -87,6 +94,7 @@ export async function getWorkouts(): Promise<WorkoutEntry[]> {
 export async function deleteWorkout(id: string): Promise<void> {
     const db = await getDB();
     await db.delete('workouts', id);
+    recordsChanged();
 }
 
 // === 種目マスタ ===
@@ -100,6 +108,7 @@ export async function getExercises(bodyPart: BodyPart): Promise<string[]> {
     // デフォルト種目で初期化
     const defaults = DEFAULT_EXERCISES[bodyPart];
     await db.put('exercises', { bodyPart, exercises: defaults });
+    recordsChanged();
     return defaults;
 }
 
@@ -109,6 +118,7 @@ export async function addExercise(bodyPart: BodyPart, exerciseName: string): Pro
     if (!current.includes(exerciseName)) {
         const updated = [...current, exerciseName];
         await db.put('exercises', { bodyPart, exercises: updated });
+        recordsChanged();
         return updated;
     }
     return current;
@@ -116,12 +126,12 @@ export async function addExercise(bodyPart: BodyPart, exerciseName: string): Pro
 
 export async function readJournal() {
     const db = await getDB();
-    const tx = db.transaction(['workouts', 'sleep', 'meals', 'foods']);
-    const [workouts, sleep, meals, foods] = await Promise.all([
+    const tx = db.transaction(['workouts', 'sleep', 'meals', 'foods','bodyMetrics']);
+    const [workouts, sleep, meals, foods,bodyMetrics] = await Promise.all([
         tx.objectStore('workouts').getAll(), tx.objectStore('sleep').getAll(),
-        tx.objectStore('meals').getAll(), tx.objectStore('foods').getAll(),
+        tx.objectStore('meals').getAll(), tx.objectStore('foods').getAll(), tx.objectStore('bodyMetrics').getAll(),
     ]);
-    return { workouts, sleep, meals, foods };
+    return { workouts, sleep, meals, foods,bodyMetrics };
 }
 
 export async function saveMeal(record: Meal, original?: Meal) {
@@ -133,10 +143,12 @@ export async function saveMeal(record: Meal, original?: Meal) {
     }
     await tx.store.put(current?.importHash ? {...validated, importHash:current.importHash} : validated);
     await tx.done;
+    recordsChanged();
 }
 
 export async function saveFood(record: Food) {
     await (await getDB()).put('foods', food(record));
+    recordsChanged();
 }
 
 export async function importJournal(input: Input) {
@@ -157,6 +169,7 @@ export async function importJournal(input: Input) {
             if (current?.importHash !== importHash) await meals.put({...reviewImport(record, current), importHash});
         }
         await tx.done;
+        recordsChanged();
     } catch (error) {
         try { tx.abort(); } catch { /* The failed request already aborted it. */ }
         await tx.done.catch(() => {});
@@ -193,6 +206,7 @@ export async function importDataFromJSON(jsonStr: string): Promise<void> {
             }
         }
         await tx.done;
+        recordsChanged();
     } catch (error) {
         try { tx.abort(); } catch { /* The failed request already aborted it. */ }
         await tx.done.catch(() => {});
