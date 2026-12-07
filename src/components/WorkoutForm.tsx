@@ -35,7 +35,7 @@ export default function WorkoutForm({ onSaved }: Props) {
         });
     }, [bodyPart]);
 
-    const canSave = exercise !== '' && weightKg !== '' && sets.length > 0;
+    const canSave = exercise !== '' && weightKg !== '' && recordedAt !== '' && sets.length > 0;
 
     // セット追加（数字入力 → ＋セット）
     const handleAddSet = () => {
@@ -73,6 +73,7 @@ export default function WorkoutForm({ onSaved }: Props) {
                     note: noteText,
                     recordedAt: timestamp,
                     setOrder: i,
+                    timeZone: 'Asia/Tokyo',
                 });
             }
             setSets([]);

@@ -1,7 +1,12 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { BodyMetric, WorkoutEntry, BodyPart, DEFAULT_EXERCISES } from '../types';
 
+import { food, meal, sleep, reviewImport, type Input, type Meal, type Food, type Sleep } from '../analysis/model.mjs';
+
 interface IronLogDB extends DBSchema {
+    sleep: { key: string; value: Sleep };
+    meals: { key: string; value: Meal & { importHash?: string } };
+    foods: { key: string; value: Food };
     bodyMetrics: {
         key: string;
         value: BodyMetric;
@@ -22,17 +27,28 @@ let dbPromise: Promise<IDBPDatabase<IronLogDB>> | null = null;
 
 function getDB() {
     if (!dbPromise) {
-        dbPromise = openDB<IronLogDB>('iron-log', 1, {
-            upgrade(db) {
-                const bodyStore = db.createObjectStore('bodyMetrics', { keyPath: 'id' });
-                bodyStore.createIndex('by-date', 'recordedAt');
-
-                const workoutStore = db.createObjectStore('workouts', { keyPath: 'id' });
-                workoutStore.createIndex('by-date', 'recordedAt');
-
-                db.createObjectStore('exercises', { keyPath: 'bodyPart' });
+        dbPromise = openDB<IronLogDB>('iron-log', 2, {
+            upgrade(db, oldVersion) {
+                if (oldVersion < 1) {
+                    const bodyStore = db.createObjectStore('bodyMetrics', { keyPath: 'id' });
+                    bodyStore.createIndex('by-date', 'recordedAt');
+                    const workoutStore = db.createObjectStore('workouts', { keyPath: 'id' });
+                    workoutStore.createIndex('by-date', 'recordedAt');
+                    db.createObjectStore('exercises', { keyPath: 'bodyPart' });
+                }
+                if (oldVersion < 2) {
+                    for (const name of ['sleep', 'meals', 'foods'] as const) {
+                        db.createObjectStore(name, { keyPath: 'id' });
+                    }
+                }
             },
-        });
+            blocked() { window.dispatchEvent(new Event('iron-log-upgrade-blocked')); },
+            blocking(_current, _next, event) {
+                (event.target as IDBDatabase).close();
+                dbPromise = null;
+            },
+            terminated() { dbPromise = null; },
+        }).then(db => { window.dispatchEvent(new Event('iron-log-ready')); return db; }).catch(error => { dbPromise = null; throw error; });
     }
     return dbPromise;
 }
@@ -98,35 +114,88 @@ export async function addExercise(bodyPart: BodyPart, exerciseName: string): Pro
     return current;
 }
 
-// === データエクスポート・インポート (共有用) ===
-
-export async function exportDataAsJSON(): Promise<string> {
+export async function readJournal() {
     const db = await getDB();
-    const bodyMetrics = await db.getAll('bodyMetrics');
-    const workouts = await db.getAll('workouts');
-    const exercises = await db.getAll('exercises');
-
-    const data = { bodyMetrics, workouts, exercises };
-    return JSON.stringify(data);
+    const tx = db.transaction(['workouts', 'sleep', 'meals', 'foods']);
+    const [workouts, sleep, meals, foods] = await Promise.all([
+        tx.objectStore('workouts').getAll(), tx.objectStore('sleep').getAll(),
+        tx.objectStore('meals').getAll(), tx.objectStore('foods').getAll(),
+    ]);
+    return { workouts, sleep, meals, foods };
 }
 
-export async function importDataFromJSON(jsonStr: string): Promise<void> {
-    const db = await getDB();
-    const data = JSON.parse(jsonStr);
+export async function saveMeal(record: Meal, original?: Meal) {
+    const validated = meal(record);
+    const tx = (await getDB()).transaction('meals', 'readwrite');
+    const current = await tx.store.get(record.id);
+    if (JSON.stringify(current) !== JSON.stringify(original)) {
+        throw Error('別の画面で食事が更新されました。最新の記録を開き直してください。');
+    }
+    await tx.store.put(current?.importHash ? {...validated, importHash:current.importHash} : validated);
+    await tx.done;
+}
 
-    if (data.bodyMetrics && Array.isArray(data.bodyMetrics)) {
-        for (const metric of data.bodyMetrics) {
-            await db.put('bodyMetrics', metric);
+export async function saveFood(record: Food) {
+    await (await getDB()).put('foods', food(record));
+}
+
+export async function importJournal(input: Input) {
+    // Hash before opening the transaction. An identical import must preserve later local edits.
+    const incomingMeals = await Promise.all((input.meals ?? []).map(async raw => {
+        const record = meal(raw);
+        const bytes = new TextEncoder().encode(JSON.stringify({...record,review:'pending'}));
+        const hash = await crypto.subtle.digest('SHA-256', bytes);
+        const importHash = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+        return {record, importHash};
+    }));
+    const tx = (await getDB()).transaction(['sleep','meals'], 'readwrite');
+    try {
+        for (const record of input.sleep ?? []) await tx.objectStore('sleep').put(sleep(record));
+        const meals = tx.objectStore('meals');
+        for (const {record,importHash} of incomingMeals) {
+            const current = await meals.get(record.id);
+            if (current?.importHash !== importHash) await meals.put({...reviewImport(record, current), importHash});
         }
+        await tx.done;
+    } catch (error) {
+        try { tx.abort(); } catch { /* The failed request already aborted it. */ }
+        await tx.done.catch(() => {});
+        throw error;
     }
-    if (data.workouts && Array.isArray(data.workouts)) {
-        for (const workout of data.workouts) {
-            await db.put('workouts', workout);
-        }
+}
+
+const stores = ['bodyMetrics', 'workouts', 'exercises', 'sleep', 'meals', 'foods'] as const;
+
+export async function exportDataAsJSON(): Promise<string> {
+    const tx = (await getDB()).transaction(stores);
+    const pairs = await Promise.all(stores.map(async key => [key, await tx.objectStore(key).getAll()]));
+    return JSON.stringify(Object.fromEntries(pairs));
+}
+
+// Old backups contain the first three arrays. Restore by primary key, in a single transaction.
+export async function importDataFromJSON(jsonStr: string): Promise<void> {
+    const data = JSON.parse(jsonStr);
+    if (!data || typeof data !== 'object' || data.schema || !stores.some(k => Array.isArray(data[k]))) {
+        throw Error('バックアップ形式を確認してください。');
     }
-    if (data.exercises && Array.isArray(data.exercises)) {
-        for (const ex of data.exercises) {
-            await db.put('exercises', ex);
+    for (const key of stores) {
+        if (key in data && !Array.isArray(data[key])) throw Error('バックアップ配列が不正です。');
+    }
+    const tx = (await getDB()).transaction(stores, 'readwrite');
+    try {
+        for (const key of stores) {
+            for (const row of data[key] ?? []) {
+                const value = key === 'sleep' ? sleep(row) : key === 'meals' ? meal(row) : key === 'foods' ? food(row) : row;
+                if (key === 'meals' && typeof row.importHash === 'string' && /^[a-f0-9]{64}$/.test(row.importHash)) {
+                    value.importHash = row.importHash;
+                }
+                await tx.objectStore(key).put(value);
+            }
         }
+        await tx.done;
+    } catch (error) {
+        try { tx.abort(); } catch { /* The failed request already aborted it. */ }
+        await tx.done.catch(() => {});
+        throw error;
     }
 }

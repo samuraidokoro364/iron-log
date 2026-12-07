@@ -46,9 +46,9 @@ export default function Settings({ onImported }: Props) {
 
     return (
         <div className="form-card">
-            <h2>データ同期・共有</h2>
+            <h2>端末のバックアップ</h2>
             <p className="hint-text" style={{ fontSize: '0.9rem', marginBottom: '1rem', color: '#888' }}>
-                ChromeやWeb Appなどにデータを引き継ぐために、データのエクスポートとインポートができます。
+                体組成と備考を含む全記録を保存・復元します。分析用の項目は「生活ログ」で選べます。
             </p>
 
             <div style={{ display: 'flex', gap: '10px', flexDirection: 'column' }}>

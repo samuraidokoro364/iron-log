@@ -1,3 +1,11 @@
 node_modules/
 dist/
 *.local
+
+# Local private exports and credentials
+iron-log-backup-*.json
+iron-log-analysis-*.json
+iron-log-analysis-*.csv
+.env
+.env.*
+private-data/

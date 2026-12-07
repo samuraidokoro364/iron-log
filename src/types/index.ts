@@ -16,6 +16,7 @@ export interface WorkoutEntry {
     note: string;
     recordedAt: string;
     setOrder?: number;
+    timeZone?: 'Asia/Tokyo';
 }
 
 export type BodyPart = '脚' | '胸' | '背中' | '肩' | '腕';

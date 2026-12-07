@@ -3,13 +3,15 @@ import { getWorkouts, deleteWorkout } from '../db';
 import type { WorkoutEntry, BodyPart } from '../types';
 import { BODY_PARTS } from '../types';
 
+import { workoutTime, jst } from '../analysis/model.mjs';
+
 interface Props {
     onDeleted: () => void;
 }
 
 // 日付文字列から日付部分だけ抽出 ("2026-02-23 10:30" → "2026-02-23")
 function extractDate(recordedAt: string): string {
-    return recordedAt.split(' ')[0] || recordedAt.split('T')[0] || recordedAt;
+    return workoutTime(recordedAt).dateJst ?? recordedAt;
 }
 
 // 日付を "2/23（日）" のような表示用にフォーマット
@@ -17,7 +19,7 @@ function formatDateLabel(dateStr: string): string {
     const days = ['日', '月', '火', '水', '木', '金', '土'];
     const d = new Date(dateStr);
     if (isNaN(d.getTime())) return dateStr;
-    return `${d.getMonth() + 1}/${d.getDate()}（${days[d.getDay()]}）`;
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${days[d.getUTCDay()]}）`;
 }
 
 // 同じ種目+重量でまとめたグループ
@@ -69,7 +71,7 @@ function getLastTrainedDates(entries: WorkoutEntry[]): Map<BodyPart, string> {
 function daysSince(dateStr: string, now: Date): number {
     const d = new Date(dateStr);
     if (isNaN(d.getTime())) return 0;
-    const diff = now.getTime() - d.getTime();
+    const diff = Date.parse(jst(now).slice(0, 10)) - d.getTime();
     return Math.floor(diff / (1000 * 60 * 60 * 24));
 }
 
