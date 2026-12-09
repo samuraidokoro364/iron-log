@@ -6,6 +6,7 @@ import { authorize, drive, folderType, privateFile, writeMedia } from './drive';
 export interface Options {
     backup: boolean;
     readSleep: boolean;
+    readMeals?: boolean;
     share: Kind[];
 }
 interface Device extends Options {
@@ -18,6 +19,11 @@ interface Device extends Options {
     archive: string;
     probe: string;
     sleepVersion?: string;
+    sleepCheckedAt?: string;
+    sleepRows?: number;
+    sleepError?: string;
+    mealFile?: string;
+    mealVersion?: string;
     backupHash?: string;
     reportHash?: string;
     lastSync?: string;
@@ -122,19 +128,43 @@ async function digest(text: string) {
 }
 async function refreshSleep(c: Device) {
     const meta = await file(c, c.csv, 'sleep.csv', 'text/csv');
-    if (c.sleepVersion === meta.version) return;
+    if (c.sleepVersion === meta.version && c.sleepRows !== undefined) return;
     const csv = await (
         await drive(access(c), '/drive/v3/files/' + encodeURIComponent(c.csv) + '?alt=media')
     ).text();
+    let rows = 0;
     if (csv.trim()) {
         // Header-only CSVs and empty files leave existing nights intact.
         const parsed = inputs(csv, 'csv', true);
         if (parsed.sleep?.length) {
             await importJournal(parsed);
+            rows = parsed.sleep.length;
             window.dispatchEvent(new Event('iron-sleep-updated'));
         }
     }
     c.sleepVersion = meta.version;
+    c.sleepRows = rows;
+}
+async function refreshMeals(c: Device) {
+    if (!c.mealFile) {
+        const { ids } = await (await drive(access(c), '/drive/v3/files/generateIds?count=1&space=drive')).json();
+        if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== 'string' || !/^[\w-]+$/.test(ids[0]))
+            throw Error('食事ファイルのIDを取得できません。');
+        c.mealFile = ids[0] as string;
+        persist(c);
+    }
+    const meta = await file(c, c.mealFile, 'meals.json', 'application/json');
+    if (c.mealVersion === meta.version) return;
+    const body = await (await drive(access(c), '/drive/v3/files/' + encodeURIComponent(c.mealFile) + '?alt=media')).text();
+    if (body.trim()) {
+        const data = JSON.parse(body);
+        // Only meals are allowed through this channel, even if other fields are present.
+        const {meals} = inputs(JSON.stringify({ schema: data.schema, version: data.version,
+            timeZone: data.timeZone, meals: data.meals }), 'json');
+        await importJournal({meals});
+        window.dispatchEvent(new Event('iron-meals-updated'));
+    }
+    c.mealVersion = meta.version;
 }
 async function upload(c: Device, which: 'report' | 'archive', data: string) {
     const hashKey = which === 'report' ? 'reportHash' : 'backupHash';
@@ -155,15 +185,31 @@ async function upload(c: Device, which: 'report' | 'archive', data: string) {
 }
 async function run(c: Device) {
     access(c);
-    if (!c.backup && !c.readSleep && !c.share.length && !c.reportHash) return;
-    await ensureFolder(c);
+    if (!c.backup && !c.readSleep && !c.readMeals && !c.share.length && !c.reportHash) return;
+    try {
+        await ensureFolder(c);
+    } catch (err) {
+        if (c.readSleep) {
+            c.sleepError = (err as Error).message;
+            c.sleepCheckedAt = new Date().toISOString();
+            persist(c);
+            status(c.sleepError);
+        }
+        throw err;
+    }
     const failures: string[] = [];
     if (c.readSleep) {
+        c.sleepCheckedAt = new Date().toISOString();
         try {
             await refreshSleep(c);
+            delete c.sleepError;
         } catch (err) {
-            failures.push('睡眠CSV：' + (err as Error).message);
+            c.sleepError = (err as Error).message;
+            failures.push('睡眠CSV：' + c.sleepError);
         }
+    }
+    if (c.readMeals) {
+        try { await refreshMeals(c); } catch (err) { failures.push('食事JSON：' + (err as Error).message); }
     }
     const raw = await exportDataAsJSON();
     if (c.backup) {
@@ -183,7 +229,10 @@ async function run(c: Device) {
     }
     if (!failures.length) c.lastSync = new Date().toISOString();
     persist(c);
-    if (failures.length) throw Error(failures.join(' ／ '));
+    if (failures.length) {
+        status(failures.join(' ／ '));
+        throw Error(message);
+    }
     status('同期しました。');
 }
 export async function configure(options: Options, previous: Options) {
@@ -191,7 +240,7 @@ export async function configure(options: Options, previous: Options) {
         const c = device();
         if (!c) throw Error('先にGoogle Driveに接続してください。');
         access(c);
-        if (c.backup !== previous.backup || c.readSleep !== previous.readSleep ||
+        if (c.backup !== previous.backup || c.readSleep !== previous.readSleep || !!c.readMeals !== !!previous.readMeals ||
             JSON.stringify(c.share) !== JSON.stringify(previous.share))
             throw Error('別のタブで同期設定が変わりました。現在の選択を確認してください。');
         if (options.readSleep && (await linkedSource()))
@@ -228,12 +277,18 @@ export function startDeviceSync() {
         clearTimeout(timer);
         timer = setTimeout(tick, 1200);
     }
+    function unauthorized() {
+        session = undefined;
+        status('Google認証の期限が切れました。再接続してください。');
+    }
+    window.addEventListener('iron-drive-unauthorized', unauthorized);
     const interval = setInterval(tick, 60000);
     window.addEventListener('iron-record-saved', saved);
     window.addEventListener('online', tick);
     window.addEventListener('focus', tick);
     document.addEventListener('visibilitychange', tick);
     return () => {
+        window.removeEventListener('iron-drive-unauthorized', unauthorized);
         clearInterval(interval);
         clearTimeout(timer);
         window.removeEventListener('iron-record-saved', saved);

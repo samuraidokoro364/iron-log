@@ -134,6 +134,17 @@ export async function readJournal() {
     return { workouts, sleep, meals, foods,bodyMetrics };
 }
 
+// Allocate inside the same read/write transaction as the insert, including across tabs.
+function numberMeal(record: Meal, existing: Meal | undefined, rows: Meal[]): Meal {
+    if (existing?.dateJst === record.dateJst) {
+        const { mealNumber: _ignored, ...fields } = record;
+        return existing.mealNumber ? {...fields, mealNumber: existing.mealNumber} : fields;
+    }
+    const sameDay = rows.filter(m => m.dateJst === record.dateJst && m.id !== record.id);
+    const last = sameDay.reduce((max, m) => Math.max(max, m.mealNumber ?? 0), sameDay.length);
+    return {...record, mealNumber: last + 1};
+}
+
 export async function saveMeal(record: Meal, original?: Meal) {
     const validated = meal(record);
     const tx = (await getDB()).transaction('meals', 'readwrite');
@@ -141,7 +152,19 @@ export async function saveMeal(record: Meal, original?: Meal) {
     if (JSON.stringify(current) !== JSON.stringify(original)) {
         throw Error('別の画面で食事が更新されました。最新の記録を開き直してください。');
     }
-    await tx.store.put(current?.importHash ? {...validated, importHash:current.importHash} : validated);
+    const numbered = numberMeal(validated, current, await tx.store.getAll());
+    await tx.store.put(current?.importHash ? {...numbered, importHash:current.importHash} : numbered);
+    await tx.done;
+    recordsChanged();
+}
+
+export async function swapMealOrder(first: Meal, second: Meal) {
+    const tx = (await getDB()).transaction('meals', 'readwrite');
+    const [a, b] = await Promise.all([tx.store.get(first.id), tx.store.get(second.id)]);
+    if (!a || !b || a.dateJst !== b.dateJst || a.dateJst !== first.dateJst || !a.mealNumber || !b.mealNumber ||
+        a.mealNumber !== first.mealNumber || b.mealNumber !== second.mealNumber)
+        throw Error('順番が変わりました。最新の食事を確認してください。');
+    await Promise.all([tx.store.put({...a, mealNumber:b.mealNumber}), tx.store.put({...b, mealNumber:a.mealNumber})]);
     await tx.done;
     recordsChanged();
 }
@@ -166,7 +189,10 @@ export async function importJournal(input: Input) {
         const meals = tx.objectStore('meals');
         for (const {record,importHash} of incomingMeals) {
             const current = await meals.get(record.id);
-            if (current?.importHash !== importHash) await meals.put({...reviewImport(record, current), importHash});
+            if (current?.importHash !== importHash) {
+                const numbered = numberMeal(record, current, await meals.getAll());
+                await meals.put({...reviewImport(numbered, current), importHash});
+            }
         }
         await tx.done;
         recordsChanged();

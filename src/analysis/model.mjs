@@ -170,6 +170,7 @@ function food(raw) {
 function meal(raw) {
     check(raw && typeof raw === 'object', '食事の形式を確認してください。');
     check(Array.isArray(raw.items) && raw.items.length, '料理／食材を1件以上入力してください。');
+    check(raw.mealNumber == null || (Number.isSafeInteger(raw.mealNumber) && raw.mealNumber > 0), '食事の順番を確認してください。');
     const origin = raw.origin ?? 'manual';
     check(['manual', 'photo', 'import'].includes(origin), '食事の記録方法を確認してください。');
     const review = raw.review ?? 'pending';
@@ -177,7 +178,8 @@ function meal(raw) {
     return {
         id: id(raw.id),
         dateJst: day(raw.dateJst),
-        name: label(raw.name, '食事名'),
+        name: label(raw.name ?? '食事', '食事名'),
+        ...(raw.mealNumber == null ? {} : {mealNumber: raw.mealNumber}),
         origin,
         source: label(raw.source, '食事の出典'),
         review,
@@ -346,6 +348,7 @@ function exportCsv(out, kind) {
         columns = [
             'id',
             'dateJst',
+            'mealNumber',
             'name',
             'source',
             'origin',
@@ -471,14 +474,14 @@ function inputs(text, format, allowEmptySleepCsv = false) {
         );
         unique(header, (x) => x, 'CSV列');
         data = {
-            sleep: lines.map((line) => {
-                check(line.length === header.length, 'CSVの列数が一致しません。');
+            sleep: lines.map((line, index) => {
+                check(line.length === header.length, (index + 2) + '行目：CSVの列数が一致しません。');
                 const row = Object.fromEntries(header.map((k, i) => [k, line[i]]));
                 if ('version' in row) {
                     check(row.version === '1', '未対応のCSVバージョンです。');
                     for (const k of header) row[k] = row[k].replace(/^'(?='|\s*[=+@-]|[\t\r\n])/, '');
                 }
-                return row;
+                try { return sleep(row); } catch (err) { throw Error((index + 2) + '行目：' + err.message); }
             }),
         };
     } else {

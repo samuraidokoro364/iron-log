@@ -1,27 +1,23 @@
+import PhotoMeal from './PhotoMeal';
+import SleepHistory from './SleepHistory';
 import SleepSource from './SleepSource';
 import { download } from './download';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { inputs, jst, totals, type Input, type Meal } from '../analysis/model.mjs';
-import { importJournal, readJournal } from '../db';
+import { importJournal, readJournal, swapMealOrder } from '../db';
 import MealEditor, { Totals } from './MealEditor';
 
 type Records = Awaited<ReturnType<typeof readJournal>>;
 
-const methodLabels = {
-    usage_gap: '使用記録の欠測から推定',
-    measured: '実測',
-    self_report: '自己申告',
-    unknown: '不明',
-};
 const today = () => jst(new Date()).slice(0, 10);
-const clock = (value: string | null) => (value ? value.slice(0, 16).replace('T', ' ') : '不明');
-
 export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
     const [records, setRecords] = useState<Records | null>(null),
         [day, setDay] = useState(today);
     const [error, setError] = useState(''),
         [message, setMessage] = useState('');
-    const [editor, setEditor] = useState<Meal | 'new' | null>(null);
+    const [editor, setEditor] = useState<Meal | 'new' | 'template' | null>(null);
+    const [initial, setInitial] = useState<Meal>();
+    const [panel, setPanel] = useState<'photo' | 'favorites' | null>(null);
     const [preview, setPreview] = useState<Input | null>(null),
         [working, setWorking] = useState(false);
     const fileRequest = useRef(0);
@@ -32,7 +28,11 @@ export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
         };
         refresh();
         window.addEventListener('iron-sleep-updated', refresh);
-        return () => window.removeEventListener('iron-sleep-updated', refresh);
+        window.addEventListener('iron-meals-updated', refresh);
+        return () => {
+            window.removeEventListener('iron-sleep-updated', refresh);
+            window.removeEventListener('iron-meals-updated', refresh);
+        };
     }, [reload]);
     async function readFile(file?: File) {
         const ticket = ++fileRequest.current;
@@ -66,8 +66,13 @@ export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
         }
     }
     if (!records) return <p role="status">{error || '記録を読み込み中…'}</p>;
-    const sleeps = records.sleep.filter((s) => s.dateJst === day);
-    const meals = records.meals.filter((m) => m.dateJst === day);
+
+    const meals = records.meals.filter((m) => m.dateJst === day).sort((a,b) => (a.mealNumber ?? 0) - (b.mealNumber ?? 0));
+    const nextNumber = meals.reduce((max,m) => Math.max(max,m.mealNumber ?? 0),meals.length) + 1;
+    function close() {
+        setEditor(null);
+        setInitial(undefined);
+    }
 
     if (editor)
         return (
@@ -75,8 +80,11 @@ export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
                 <MealEditor
                     day={day}
                     favorites={records.foods}
-                    original={editor === 'new' ? undefined : editor}
-                    onCancel={() => setEditor(null)}
+                    original={typeof editor === 'object' ? editor : undefined}
+                    initial={initial}
+                    number={nextNumber}
+                    templateOnly={editor === 'template'}
+                    onCancel={close}
                     onFood={(f) =>
                         setRecords(
                             (prev) =>
@@ -88,7 +96,8 @@ export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
                     }
                     onSaved={(d) => {
                         setDay(d);
-                        setEditor(null);
+                        close();
+                        setPanel(null);
                         reload().catch((e) => setError(e.message));
                         setMessage('食事を保存しました。');
                     }}
@@ -99,38 +108,38 @@ export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
         <div className="journal">
             <section className="form-section">
                 <h2>{section === 'meals' ? '食事の記録' : '睡眠の記録'}</h2>
-                <label>
-                    {section === 'sleep' ? '起床日（JST）' : '食べた日（JST）'}
-                    <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
-                </label>
-                {section === 'sleep' && (
-                    <>
-                        {!sleeps.length && <p>記録なし</p>}
-                        {sleeps.map((s) => (
-                            <article key={s.id}>
-                                <b>
-                                    {s.minutes ?? '不明'} {s.minutes !== null && '分'}
-                                </b>
-                                （下限 {s.minMinutes ?? '不明'} ／ 上限 {s.maxMinutes ?? '不明'} 分）
-                                <p>
-                                    {methodLabels[s.method]} · {s.source}
-                                </p>
-                                <p>
-                                    就寝 {clock(s.bedFrom)} ～ {clock(s.bedTo)}
-                                    <br />
-                                    起床 {clock(s.wakeFrom)} ～ {clock(s.wakeTo)}
-                                </p>
-                                <p>判定根拠　{s.evidence ?? '不明'}</p>
-                            </article>
-                        ))}
-                    </>
-                )}
+                {section === 'sleep' && <SleepHistory rows={records.sleep} />}
                 {section === 'meals' && (
                     <>
+                        <label>食べた日（JST）
+                            <input type="date" value={day} onChange={e => { if (e.target.value) setDay(e.target.value); }} />
+                        </label>
+                        <h3>{nextNumber}食目を追加</h3>
+                        <div className="meal-choices">
+                            <button aria-expanded={panel === 'photo'} onClick={() => setPanel(panel === 'photo' ? null : 'photo')}>写真で記録</button>
+                            <button aria-expanded={panel === 'favorites'} onClick={() => setPanel(panel === 'favorites' ? null : 'favorites')}>いつもの食品から</button>
+                            <button onClick={() => setEditor('new')}>手入力</button>
+                        </div>
+                        {panel === 'photo' && <PhotoMeal key={day + '/' + nextNumber} day={day} onEstimate={m => {
+                            const existing = records.meals.find(row => row.id === m.id);
+                            setInitial(m);
+                            setEditor(existing ?? 'new');
+                        }} />}
+                        {panel === 'favorites' && <article>
+                            <h3>いつもの食品</h3>
+                            {!records.foods.length && <p>よく食べる食品を一度登録すると、次回から選ぶだけで記録できます。</p>}
+                            <div className="journal-actions">{records.foods.map(f => <button key={f.id} onClick={() => {
+                                setInitial({id:crypto.randomUUID(), dateJst:day, name:'食事', origin:'manual', source:'デフォルト食品',
+                                    review:'pending', items:[{...f, id:crypto.randomUUID()}]});
+                                setEditor('new');
+                            }}>{f.name} {f.amount ?? ''}{f.unit}</button>)}</div>
+                            <button onClick={() => setEditor('template')}>＋ 定番食品を登録</button>
+                        </article>}
+                        <h3>この日の食事</h3>
                         {!meals.length && <p>記録なし</p>}
-                        {meals.map((m) => (
+                        {meals.map((m, index) => (
                             <article key={m.id}>
-                                <b>{m.name}</b> · {m.review === 'confirmed' ? '確認済み' : '要確認'}
+                                <b>{m.mealNumber ? m.mealNumber + '食目' : m.name}</b>{m.mealNumber && m.name !== '食事' && ' · ' + m.name} · {m.review === 'confirmed' ? '確認済み' : '要確認'}
                                 <p>
                                     {m.items
                                         .map(
@@ -145,10 +154,16 @@ export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
                                     <summary>この食事の栄養</summary>
                                     <Totals items={totals(m.items)} />
                                 </details>
-                                <button onClick={() => setEditor(m)}>編集・確認</button>
+                                <div className="journal-actions">
+                                    <button onClick={() => setEditor(m)}>編集・確認</button>
+                                    {m.mealNumber && meals[index - 1]?.mealNumber && <button onClick={async () => {
+                                        try { await swapMealOrder(m, meals[index - 1]); }
+                                        catch (err) { setError((err as Error).message); }
+                                        await reload();
+                                    }}>ひとつ前の食事と入れ替え</button>}
+                                </div>
                             </article>
                         ))}
-                        <button onClick={() => setEditor('new')}>＋ 食事を記録</button>
                         {meals.some((m) => m.review === 'confirmed') && (
                             <>
                                 <h3>日別栄養合計（確認済みの食事）</h3>
@@ -165,8 +180,8 @@ export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
                 )}
             </section>
             {section === 'sleep' && <SleepSource />}
-            <section className="form-section">
-                <h2>推定結果の取り込み</h2>
+            <details className="form-section">
+                <summary>ファイルから取り込む</summary>
                 <label>
                     {section === 'sleep' ? '睡眠のJSON・CSV' : '食事のJSON'}
                     <input
@@ -275,7 +290,7 @@ export default function Journal({ section }: { section: 'meals' | 'sleep' }) {
                         </div>
                     </article>
                 )}
-            </section>
+            </details>
             {error && <p role="alert">{error}</p>}
             {message && <p role="status">{message}</p>}
         </div>

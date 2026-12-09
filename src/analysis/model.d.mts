@@ -20,6 +20,7 @@ export interface Food {
     nutrients: Nutrient[];
 }
 export interface Meal {
+    mealNumber?: number;
     id: string;
     dateJst: string;
     name: string;

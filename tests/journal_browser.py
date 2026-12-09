@@ -73,6 +73,9 @@ def meals(page):
 def import_file(page, name, data):
     is_sleep = name.endswith('.csv')
     tab(page,'睡眠' if is_sleep else '食事')
+    importer = page.locator('details').filter(has=page.get_by_text('ファイルから取り込む',exact=True)).first
+    if importer.get_attribute('open') is None:
+        page.get_by_text('ファイルから取り込む',exact=True).click()
     page.get_by_label('睡眠のJSON・CSV' if is_sleep else '食事のJSON').set_input_files(attachment(name,data))
     confirm = page.get_by_role('button',name='取り込みを確定')
     confirm.click()
@@ -127,10 +130,12 @@ def run():
             tab(page,'睡眠')
             assert page.get_by_role('button',name='＋ 食事を記録').count()==0
             samples = page.get_by_text('入力形式・ダミー例',exact=True)
+            page.get_by_text('ファイルから取り込む',exact=True).click()
             samples.click()
             sleep_csv = downloaded(page,'睡眠CSV例を保存')
             tab(page,'食事')
             assert page.get_by_label('睡眠のJSON・CSV').count()==0
+            page.get_by_text('ファイルから取り込む',exact=True).click()
             page.get_by_text('入力形式・ダミー例',exact=True).click()
             estimate = json.loads(downloaded(page,'食事JSON例を保存'))
             for _ in range(2):
@@ -162,19 +167,15 @@ def run():
             assert 'minutes' in downloaded(page,'睡眠CSV') and 'setOrder' in downloaded(page,'筋トレCSV')
             assert 'nutrientSource' in downloaded(page,'食事CSV') and 'knownItems' in downloaded(page,'栄養合計CSV')
             meals(page)
-            page.get_by_role('button',name='＋ 食事を記録').click()
-            page.get_by_label('食事名',exact=True).fill('夕食デモ')
-            page.get_by_label('デフォルト食品から追加').select_option(index=1)
+            expect(page.get_by_role('heading',name='2食目を追加')).to_be_visible()
+            page.get_by_role('button',name='いつもの食品から').click()
+            page.get_by_role('button',name='訂正したダミー料理 90g').click()
             expect(page.get_by_label('料理／食材名')).to_have_value('訂正したダミー料理')
             page.get_by_label('食べた量',exact=True).fill('45')
-            page.get_by_role('button',name='デフォルト食品の分量から換算').click()
-            page.get_by_text('写真を見ながら入力').click()
-            page.get_by_label('端末内で表示する写真').set_input_files({
-                'name':'dummy-image.png','mimeType':'image/png','buffer':(ROOT/'public/icon-192.png').read_bytes()})
-            expect(page.get_by_alt_text('入力中の食事')).to_be_visible()
             page.get_by_role('button',name='＋ 料理／食材').click()
             page.get_by_label('料理／食材名').nth(1).fill('量が不明の一品')
             second = page.locator('fieldset').nth(1)
+            second.get_by_text('栄養値・出典を確認／修正').click()
             second.get_by_role('button',name='＋ ビタミン・ミネラル').click()
             second.get_by_label('栄養素名',exact=True).fill('ビタミンC')
             micro = second.locator('details').last
@@ -191,6 +192,7 @@ def run():
             assert all(url.startswith(('blob:', 'data:')) for _,url in requests), requests
             full = backup(page)
             assert (len(full['sleep']),len(full['meals']),len(full['foods'])) == (1,2,1)
+            assert sorted(m['mealNumber'] for m in full['meals']) == [1,2]
             assert 'dummy-image.png' not in json.dumps(full)
             restore(page,legacy)
             assert backup(page) == full
@@ -236,6 +238,29 @@ def run():
             assert changed_meal['review']=='pending' and len(changed_backup['meals'])==2
             assert changed_meal['items'][0]['nutrients'][0]['value']==175
             assert len(changed_backup['sleep'])==1 and changed_backup['sleep'][0]['minutes']==440
+            # Templates can be created without logging a meal. Photo estimates need no numeric entry.
+            meals(p2)
+            p2.get_by_role('button',name='いつもの食品から').click()
+            p2.get_by_role('button',name='＋ 定番食品を登録').click()
+            p2.get_by_label('料理／食材名').fill('テスト用定番')
+            p2.get_by_role('button',name='デフォルト食品に保存').click()
+            expect(p2.get_by_role('button',name='テスト用定番')).to_be_visible()
+            p2.get_by_role('button',name='写真で記録').click()
+            p2.get_by_text('指示を表示',exact=True).click()
+            prompt = p2.get_by_label('AIへの指示',exact=True).input_value()
+            photo = json.loads(prompt.split('\n')[-1])
+            photo['meals'][0]['items'][0]['name'] = '写真のダミー料理'
+            p2.get_by_label('AIが返したJSONを貼り付け').fill(json.dumps(photo))
+            p2.get_by_role('button',name='推定結果を確認').click()
+            expect(p2.get_by_label('料理／食材名')).to_have_value('写真のダミー料理')
+            p2.get_by_role('button',name='内容を確認して保存').click()
+            third = p2.locator('article').filter(has_text='写真のダミー料理')
+            expect(third).to_contain_text('3食目')
+            third.get_by_role('button',name='ひとつ前の食事と入れ替え').click()
+            expect(third).to_contain_text('2食目')
+            after_photo = backup(p2)
+            assert sorted(m['mealNumber'] for m in after_photo['meals']) == [1,2,3]
+            assert len(after_photo['foods']) == 2
             assert not errors, errors
             browser.close()
             print('PASS: IndexedDB v1 migration, existing backups, JSON/CSV UI, JST join, editable photo estimates, repeated imports, default food, partial totals, private field filtering, no data requests, atomic restore.')

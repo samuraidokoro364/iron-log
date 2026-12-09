@@ -64,12 +64,11 @@ export async function drive(token: string, path: string, options: RequestOptions
         headers: { ...options.headers, Authorization: 'Bearer ' + token },
     });
     if (options.allowMissing && response.status === 404) return response;
-    if (!response.ok)
-        throw Error(
-            response.status === 401
-                ? 'Google認証の期限が切れました。再接続してください。'
-                : 'Google Drive との通信に失敗しました（HTTP ' + response.status + '）。',
-        );
+    if (response.status === 401) {
+        window.dispatchEvent(new Event('iron-drive-unauthorized'));
+        throw Error('Google認証の期限が切れました。再接続してください。');
+    }
+    if (!response.ok) throw Error('Google Drive との通信に失敗しました（HTTP ' + response.status + '）。');
     return response;
 }
 export const folderType = 'application/vnd.google-apps.folder';

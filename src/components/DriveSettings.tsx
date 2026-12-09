@@ -4,7 +4,7 @@ import { loadIdentity } from '../sync/drive';
 import { kindLabels } from './Export';
 import type { Kind } from '../analysis/model.mjs';
 
-const driveLink = (id: string) => 'https://drive.google.com/open?id=' + encodeURIComponent(id);
+const driveLink = (id: string) => 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view';
 export default function DriveSettings() {
     const [state, setState] = useState(syncState);
     const { config, connected } = state;
@@ -14,6 +14,7 @@ export default function DriveSettings() {
         [error, setError] = useState('');
     const [backup, setBackup] = useState(config?.backup ?? false),
         [readSleep, setSleep] = useState(config?.readSleep ?? false);
+    const [readMeals, setMeals] = useState(!!config?.readMeals);
     const [share, setShare] = useState<Kind[]>(config?.share ?? []);
     useEffect(() => {
         const refresh = () => setState(syncState());
@@ -40,8 +41,9 @@ export default function DriveSettings() {
     useEffect(() => {
         setBackup(config?.backup ?? false);
         setSleep(config?.readSleep ?? false);
+        setMeals(!!config?.readMeals);
         setShare(JSON.parse(savedShare));
-    }, [config?.backup, config?.readSleep, savedShare]);
+    }, [config?.backup, config?.readSleep, config?.readMeals, savedShare]);
     const validClient = /^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(client.trim());
     return (
         <section className="journal form-section">
@@ -147,6 +149,11 @@ export default function DriveSettings() {
                         <p>
                             体組成・筋トレの備考・下書き・食品を含む復元用JSONをマイドライブ直下に端末別で保存します。
                         </p>
+                        <label className="journal-check">
+                            <input type="checkbox" checked={readMeals} onChange={e => setMeals(e.target.checked)} />
+                            AIの食事推定を meals.json から読み込む
+                        </label>
+                        {config.readMeals && config.mealFile && <p><a href={driveLink(config.mealFile)} target="_blank" rel="noreferrer">この端末の meals.json</a> の更新を確認し、食事タブに下書きとして取り込みます。</p>}
                         <h3>AIに渡す項目</h3>
                         <p>
                             両方のAIでダミーを読めたら、渡したい項目を選んでください。選択内容で
@@ -170,7 +177,7 @@ export default function DriveSettings() {
                                 </label>
                             ))}
                         </div>
-                        <button onClick={() => act(() => configure({ backup, readSleep, share }, config))}>
+                        <button onClick={() => act(() => configure({ backup, readSleep, readMeals, share }, config))}>
                             同期設定を適用
                         </button>
                     </fieldset>

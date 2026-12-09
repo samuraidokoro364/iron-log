@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { food, macros, meal, type Meal, type Food, type Nutrient } from '../analysis/model.mjs';
+import { useState } from 'react';
+import { food, macros, meal, totals, type Meal, type Food, type Nutrient } from '../analysis/model.mjs';
 import { saveFood, saveMeal } from '../db';
 
 const names: Record<string, string> = {
@@ -78,19 +78,22 @@ export function Totals({ items }: { items: import('../analysis/model.mjs').Total
 type Props = {
     day: string;
     original?: Meal;
+    initial?: Meal;
+    templateOnly?: boolean;
+    number: number;
     favorites: Food[];
     onSaved: (dateJst: string) => void;
     onCancel: () => void;
     onFood: (f: Food) => void;
 };
-export default function MealEditor({ day, original, favorites, onSaved, onCancel, onFood }: Props) {
+export default function MealEditor({ day, original, initial, templateOnly, number, favorites, onSaved, onCancel, onFood }: Props) {
     const [draft, setDraft] = useState<Meal>(() =>
-        original
-            ? { ...original, items: original.items.map(editable) }
+        (initial || original)
+            ? { ...(initial || original)!, items: (initial || original)!.items.map(editable) }
             : {
                   id: crypto.randomUUID(),
                   dateJst: day,
-                  name: '',
+                  name: '食事',
                   origin: 'manual',
                   source: '手入力',
                   review: 'pending',
@@ -100,18 +103,7 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
     const [error, setError] = useState(''),
         [message, setMessage] = useState(''),
         [busy, setBusy] = useState(false);
-    const [referencePortions, setReferencePortions] = useState<Record<string, Food>>({});
-    const [image, setImage] = useState<File | null>(null),
-        [preview, setPreview] = useState('');
-    useEffect(() => {
-        if (!image) {
-            setPreview('');
-            return;
-        }
-        const url = URL.createObjectURL(image);
-        setPreview(url);
-        return () => URL.revokeObjectURL(url);
-    }, [image]);
+    const [referencePortions, setReferencePortions] = useState<Record<string, Food>>(() => initial?.source === 'デフォルト食品' ? Object.fromEntries(initial.items.map(f => [f.id, f])) : {});
     const update = (data: Partial<Meal>) => setDraft((prev) => ({ ...prev, ...data }));
     function updateFood(i: number, patch: Partial<Food>) {
         setDraft((prev) => ({
@@ -168,58 +160,20 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
     }
     return (
         <section className="form-section journal-editor">
-            <h2>{original ? '食事を編集' : '食事を記録'}</h2>
-            <label>
-                食べた日（JST）
-                <input
-                    type="date"
-                    value={draft.dateJst}
-                    onChange={(e) => update({ dateJst: e.target.value })}
-                />
-            </label>
-            <label>
-                食事名
-                <input
-                    value={draft.name}
-                    placeholder="朝食、昼食など"
-                    onChange={(e) => update({ name: e.target.value })}
-                />
-            </label>
-            <label>
-                食事の出典
-                <input value={draft.source} onChange={(e) => update({ source: e.target.value })} />
-            </label>
-            <details>
-                <summary>写真を見ながら入力</summary>
-                <label>
-                    端末内で表示する写真
-                    <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (!f) return;
-                            setImage(f);
-                            update({
-                                origin: 'photo',
-                                source: draft.source === '手入力' ? '食事写真を目視' : draft.source,
-                            });
-                        }}
-                    />
-                </label>
-                <p>写真はこの編集画面でだけ表示します。量や油は分かる範囲で入力してください。</p>
-                {preview && <img className="meal-photo" alt="入力中の食事" src={preview} />}
-            </details>
-            {favorites.length > 0 && (
-                <label>
-                    デフォルト食品から追加
+            <h2>{templateOnly ? '定番食品を登録' : original ? (original.mealNumber ? original.mealNumber + '食目を編集' : original.name + 'を編集') : number + '食目を記録'}</h2>
+            {!templateOnly && <details>
+                <summary>{draft.dateJst}（JST）· 日付と出典</summary>
+                <label>食べた日（JST）<input type="date" value={draft.dateJst} onChange={e => update({dateJst:e.target.value})}/></label>
+                <label>食事の出典<input value={draft.source} onChange={e => update({source:e.target.value})}/></label>
+            </details>}
+            {draft.origin === 'photo' && !templateOnly && <details open>
+                <summary>写真からの推定合計</summary><Totals items={totals(draft.items)}/>
+            </details>}
+            {favorites.length > 0 && !templateOnly && (
+                <label>デフォルト食品から追加
                     <select value="" onChange={(e) => addFavorite(e.target.value)}>
                         <option value="">食品を選択</option>
-                        {favorites.map((f) => (
-                            <option key={f.id} value={f.id}>
-                                {f.name}（{f.amount ?? '不明'} {f.unit}）
-                            </option>
-                        ))}
+                        {favorites.map(f => <option key={f.id} value={f.id}>{f.name}（{f.amount ?? '不明'} {f.unit}）</option>)}
                     </select>
                 </label>
             )}
@@ -235,6 +189,14 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
                         料理／食材名
                         <input value={f.name} onChange={(e) => updateFood(i, { name: e.target.value })} />
                     </label>
+                    {referencePortions[f.id] && <div className="journal-actions" aria-label="いつもの量との比較">
+                        {([['半分',0.5],['いつもの量',1],['2倍',2]] as const).map(([label, multiple]) =>
+                            <button key={label} onClick={() => {
+                                const ref = referencePortions[f.id];
+                                updateFood(i, {amount:ref.amount === null ? null : ref.amount * multiple,
+                                    unit:ref.unit, nutrients:portion(ref, multiple).nutrients});
+                            }}>{label}</button>)}
+                    </div>}
                     <div className="journal-row">
                         <label>
                             食べた量
@@ -243,11 +205,13 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
                                 min="0"
                                 step="any"
                                 value={f.amount ?? ''}
-                                onChange={(e) =>
-                                    updateFood(i, {
-                                        amount: e.target.value === '' ? null : e.target.valueAsNumber,
-                                    })
-                                }
+                                onChange={(e) => {
+                                    const amount = e.target.value === '' ? null : e.target.valueAsNumber;
+                                    const ref = referencePortions[f.id];
+                                    updateFood(i, ref?.amount && ref.unit === f.unit ? {amount,
+                                        nutrients: amount === null ? ref.nutrients.map(n => emptyValue(n.name, n.unit)) :
+                                            portion(ref, amount / ref.amount).nutrients} : {amount});
+                                }}
                             />
                         </label>
                         <label>
@@ -258,6 +222,7 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
                             />
                         </label>
                     </div>
+                    <details><summary>栄養値・出典を確認／修正</summary>
                     <p>栄養は食べた量の合計を入力します。空欄は不明です。</p>
                     {f.nutrients.map((n, j) => (
                         <details
@@ -351,20 +316,6 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
                         >
                             ＋ ビタミン・ミネラル
                         </button>
-                        {referencePortions[f.id]?.amount &&
-                        referencePortions[f.id].unit === f.unit &&
-                        f.amount != null ? (
-                            <button
-                                onClick={() => {
-                                    const ref = referencePortions[f.id];
-                                    updateFood(i, {
-                                        nutrients: portion(ref, f.amount! / ref.amount!).nutrients,
-                                    });
-                                }}
-                            >
-                                デフォルト食品の分量から換算
-                            </button>
-                        ) : null}
                         {f.unit === 'g' && f.amount !== null && (
                             <button
                                 onClick={() => {
@@ -379,6 +330,8 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
                                 100g当たりの値を換算
                             </button>
                         )}
+                    </div></details>
+                    <div className="journal-actions">
                         <button
                             onClick={async () => {
                                 try {
@@ -387,6 +340,7 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
                                     onFood(record);
                                     setError('');
                                     setMessage('デフォルト食品に保存しました。');
+                                    if (templateOnly) onCancel();
                                 } catch (e) {
                                     setError((e as Error).message);
                                 }
@@ -404,16 +358,16 @@ export default function MealEditor({ day, original, favorites, onSaved, onCancel
                     </div>
                 </fieldset>
             ))}
-            <button onClick={() => update({ items: [...draft.items, blankFood()] })}>＋ 料理／食材</button>
+            {!templateOnly && <button onClick={() => update({ items: [...draft.items, blankFood()] })}>＋ 料理／食材</button>}
             {error && <p role="alert">{error}</p>}
             {message && <p role="status">{message}</p>}
             <div className="journal-actions">
-                <button disabled={busy} className="btn-primary" onClick={() => save(true)}>
+                {!templateOnly && <><button disabled={busy} className="btn-primary" onClick={() => save(true)}>
                     内容を確認して保存
                 </button>
                 <button disabled={busy} onClick={() => save(false)}>
                     下書き保存
-                </button>
+                </button></>}
                 <button disabled={busy} onClick={onCancel}>
                     閉じる
                 </button>

@@ -29,7 +29,7 @@ class DummyDrive:
         if path.endswith('/about'):
             reply({'user':{'permissionId':owner}})
         elif path.endswith('/generateIds'):
-            reply({'ids':[uuid4().hex for _ in range(5)]})
+            reply({'ids':[uuid4().hex for _ in range(int(parse_qs(url.query)['count'][0]))]})
         elif req.method == 'POST':
             if 'multipart' in req.headers.get('content-type',''):
                 lines = req.post_data.splitlines()
@@ -84,6 +84,7 @@ def run():
                       return {requestAccessToken(){o.callback({access_token:'dummy-'+(window.testOwner||'A'),expires_in:3600});}};
                     }}}}"""))
                 p = ctx.new_page()
+                p.clock.install()
                 p.goto(origin+'/iron-log/')
                 restore(p,legacy)
                 tab(p,'設定・同期')
@@ -104,6 +105,7 @@ def run():
             assert c['probe'] in google.media and c['csv'] in google.media
             csv = 'id,dateJst,source,method,minutes\r\nx,2026-01-02,Muse,usage_gap,410'
             google.replace(c['csv'],csv)
+            panel.get_by_label('AIの食事推定を meals.json から読み込む').check()
             panel.get_by_label('全記録を非公開バックアップ').check()
             panel.get_by_label('Museの睡眠CSVを定期的に読み込む').check()
             panel.get_by_role('checkbox',name='体組成',exact=True).check()
@@ -118,6 +120,45 @@ def run():
             assert out['sleep'][0]['minutes']==410
             assert 'DUMMY_PRIVATE_NOTE' not in google.media[c['report']]
             assert 'clientId' not in google.media[c['archive']]
+            def wait_version(key, file_id):
+                p.wait_for_function("([key,v]) => JSON.parse(localStorage.getItem('iron-log.device-drive.v1'))[key] === v",
+                                    arg=[key,google.files[file_id]['version']])
+            # Leave the sleep tab open. Only the production polling timer observes these changes.
+            tab(p,'睡眠')
+            feed = csv + '\r\ny,2026-01-03,Muse,usage_gap,390'
+            google.replace(c['csv'],feed)
+            p.clock.fast_forward(61000)
+            expect(p.locator('article b')).to_have_text(['390 分','410 分'])
+            wait_version('sleepVersion',c['csv'])
+            expect(p.get_by_text('前回読み込んだCSV　2件')).to_be_visible()
+            google.replace(c['csv'],feed.replace('390','395'))
+            p.clock.fast_forward(61000)
+            expect(p.locator('article b')).to_have_text(['395 分','410 分'])
+            wait_version('sleepVersion',c['csv'])
+            google.replace(c['csv'],feed + '\r\nbroken,row')
+            p.clock.fast_forward(61000)
+            expect(p.get_by_role('alert')).to_contain_text('4行目')
+            expect(p.locator('article b')).to_have_text(['395 分','410 分'])
+            # Keep both nights. A corrected CSV and an agent photo estimate arrive automatically.
+            csv = feed.replace('390','395')
+            google.replace(c['csv'],csv)
+            cfg = p.evaluate("JSON.parse(localStorage.getItem('iron-log.device-drive.v1'))")
+            meal = {'id':'photo-test','dateJst':'2026-01-02','source':'Dummy AI','origin':'photo',
+                    'items':[{'id':'a','name':'ダミー料理','nutrients':[]}]}
+            payload = {'schema':'iron-log.analysis','version':1,'timeZone':'Asia/Tokyo','meals':[meal]}
+            tab(p,'食事')
+            p.get_by_label('食べた日（JST）').fill('2026-01-02')
+            google.replace(cfg['mealFile'],json.dumps(payload))
+            p.clock.fast_forward(61000)
+            expect(p.locator('article').filter(has_text='ダミー料理')).to_contain_text('1食目')
+            expect(p.locator('article').filter(has_text='ダミー料理')).to_contain_text('要確認')
+            wait_version('mealVersion',cfg['mealFile'])
+            meal['items'][0]['name'] = '訂正されたダミー料理'
+            google.replace(cfg['mealFile'],json.dumps(payload))
+            p.clock.fast_forward(61000)
+            expect(p.locator('article').filter(has_text='訂正されたダミー料理')).to_contain_text('1食目')
+            wait_version('mealVersion',cfg['mealFile'])
+            tab(p,'設定・同期')
             # A later Muse edit is observed on focus; retry an interrupted backup.
             google.replace(c['csv'],csv.replace('410','450'))
             google.fail_next_upload=True
@@ -126,7 +167,7 @@ def run():
             panel.get_by_role('button',name='今すぐ更新').click()
             expect(panel.get_by_text('同期しました。',exact=True)).to_be_visible()
             nights = json.loads(google.media[c['archive']])['sleep']
-            assert len(nights)==1 and nights[0]['minutes']==450
+            assert len(nights)==2 and nights[0]['minutes']==450
             count = len(google.writes)
             panel.get_by_role('button',name='今すぐ更新').click()
             expect(panel.get_by_role('button',name='今すぐ更新')).to_be_enabled()
@@ -163,6 +204,7 @@ def run():
             f.get_by_text('更新されるCSVを参照',exact=True).click()
             f.get_by_role('button',name='参照するCSVを選ぶ').click()
             expect(f.get_by_text('参照中　muse.csv')).to_be_visible()
+            f.get_by_text('日付で絞り込む',exact=True).click()
             f.get_by_label('起床日（JST）').fill('2026-01-02')
             expect(f.locator('article b')).to_contain_text('410')
             f.reload()
@@ -172,9 +214,10 @@ def run():
                 window.dispatchEvent(new Event('focus'));
             }""",csv.replace('410','450'))
             tab(f,'睡眠')
+            f.get_by_text('日付で絞り込む',exact=True).click()
             f.get_by_label('起床日（JST）').fill('2026-01-02')
             expect(f.locator('article b')).to_contain_text('450')
-            assert len(backup(f)['sleep'])==1
+            assert len(backup(f)['sleep'])==2
             browser.close()
             print('PASS: separate device folders, opt-in backup and AI fields, updated sleep CSV, retry, private ACL enforcement, account mismatch.')
     finally:
